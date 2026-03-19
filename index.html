@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎵 音频可视化 | Audio Visualizer</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            min-height: 100vh;
+            background: #0d0d0d;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .visualizer-container {
+            width: 100%;
+            max-width: 800px;
+            height: 400px;
+            background: linear-gradient(180deg, #1a1a2e 0%, #0d0d0d 100%);
+            border-radius: 20px;
+            overflow: hidden;
+            position: relative;
+            box-shadow: 0 30px 80px rgba(0,0,0,0.5);
+        }
+        
+        canvas { width: 100%; height: 100%; }
+        
+        .controls {
+            margin-top: 30px;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        
+        .ctrl-btn {
+            padding: 15px 30px;
+            background: #1a1a2e;
+            color: white;
+            border: 2px solid #667eea;
+            border-radius: 50px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.3s;
+        }
+        
+        .ctrl-btn:hover {
+            background: #667eea;
+            transform: scale(1.05);
+        }
+        
+        .ctrl-btn.active {
+            background: #667eea;
+        }
+        
+        .mode-selector {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .mode-btn {
+            padding: 10px 20px;
+            background: rgba(255,255,255,0.1);
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .mode-btn.active {
+            background: #667eea;
+        }
+        
+        .file-input-wrapper {
+            position: relative;
+            overflow: hidden;
+            display: inline-block;
+        }
+        
+        .file-input-wrapper input[type=file] {
+            position: absolute;
+            left: 0;
+            top: 0;
+            opacity: 0;
+            cursor: pointer;
+            width: 100%;
+            height: 100%;
+        }
+        
+        .track-info {
+            color: #888;
+            margin-top: 20px;
+            font-size: 14px;
+        }
+        
+        .title {
+            color: white;
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+    <h1 class="title">🎵 音频可视化器</h1>
+    
+    <div class="mode-selector">
+        <button class="mode-btn active" onclick="setMode('bars')">📊 柱状图</button>
+        <button class="mode-btn" onclick="setMode('wave')">🌊 波形</button>
+        <button class="mode-btn" onclick="setMode('circle')">⭕ 圆形</button>
+        <button class="mode-btn" onclick="setMode('particles')">✨ 粒子</button>
+    </div>
+    
+    <div class="visualizer-container">
+        <canvas id="canvas"></canvas>
+    </div>
+    
+    <div class="controls">
+        <div class="file-input-wrapper">
+            <button class="ctrl-btn">🎵 选择音频文件</button>
+            <input type="file" id="audioFile" accept="audio/*" onchange="loadAudio(event)">
+        </div>
+        <button class="ctrl-btn" id="playBtn" onclick="togglePlay()" disabled>▶ 播放</button>
+        <button class="ctrl-btn" onclick="useMicrophone()">🎤 使用麦克风</button>
+        <button class="ctrl-btn" onclick="useDemo()">🎶 演示音频</button>
+    </div>
+    
+    <div class="track-info" id="trackInfo">选择一个音频文件或使用麦克风</div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        canvas.width = 800;
+        canvas.height = 400;
+        
+        let audioContext, analyser, source;
+        let audioElement = null;
+        let isPlaying = false;
+        let animationId = null;
+        let currentMode = 'bars';
+        let isMic = false;
+        
+        const colors = ['#667eea', '#764ba2', '#f093fb', '#f5576c', '#4facfe', '#00f2fe'];
+        
+        function initAudio() {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+        }
+        
+        function loadAudio(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            if (audioElement) {
+                audioElement.pause();
+                audioElement = null;
+            }
+            
+            audioElement = new Audio();
+            audioElement.src = URL.createObjectURL(file);
+            
+            initAudio();
+            
+            source = audioContext.createMediaElementSource(audioElement);
+            source.connect(analyser);
+            analyser.connect(audioContext.destination);
+            
+            document.getElementById('playBtn').disabled = false;
+            document.getElementById('trackInfo').textContent = `🎵 ${file.name}`;
+            isMic = false;
+        }
+        
+        function useMicrophone() {
+            initAudio();
+            
+            navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    source = audioContext.createMediaStreamSource(stream);
+                    source.connect(analyser);
+                    isMic = true;
+                    isPlaying = true;
+                    document.getElementById('playBtn').classList.add('active');
+                    document.getElementById('playBtn').textContent = '⏹ 停止';
+                    document.getElementById('trackInfo').textContent = '🎤 麦克风已连接';
+                    draw();
+                })
+                .catch(err => {
+                    alert('无法访问麦克风: ' + err.message);
+                });
+        }
+        
+        function useDemo() {
+            if (audioElement) {
+                audioElement.pause();
+            }
+            
+            audioElement = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+            // Generate demo oscillator
+            initAudio();
+            
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(440, audioContext.currentTime);
+            oscillator.frequency.exponentialRampToValueAtTime(880, audioContext.currentTime + 1);
+            oscillator.frequency.exponentialRampToValueAtTime(220, audioContext.currentTime + 2);
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(analyser);
+            analyser.connect(audioContext.destination);
+            
+            oscillator.start();
+            isMic = false;
+            isPlaying = true;
+            
+            document.getElementById('playBtn').classList.add('active');
+            document.getElementById('playBtn').textContent = '⏹ 停止';
+            document.getElementById('trackInfo').textContent = '🎶 演示模式';
+            
+            // Modulate frequency
+            setInterval(() => {
+                oscillator.frequency.setValueAtTime(
+                    200 + Math.random() * 600,
+                    audioContext.currentTime
+                );
+            }, 200);
+            
+            draw();
+        }
+        
+        function togglePlay() {
+            if (isMic) {
+                isPlaying = !isPlaying;
+                if (isPlaying) {
+                    draw();
+                    document.getElementById('playBtn').classList.add('active');
+                    document.getElementById('playBtn').textContent = '⏹ 停止';
+                } else {
+                    cancelAnimationFrame(animationId);
+                    document.getElementById('playBtn').classList.remove('active');
+                    document.getElementById('playBtn').textContent = '▶ 播放';
+                }
+                return;
+            }
+            
+            if (!audioElement) return;
+            
+            if (isPlaying) {
+                audioElement.pause();
+                isPlaying = false;
+                cancelAnimationFrame(animationId);
+                document.getElementById('playBtn').classList.remove('active');
+                document.getElementById('playBtn').textContent = '▶ 播放';
+            } else {
+                audioContext.resume();
+                audioElement.play();
+                isPlaying = true;
+                document.getElementById('playBtn').classList.add('active');
+                document.getElementById('playBtn').textContent = '⏹ 暂停';
+                draw();
+            }
+        }
+        
+        function setMode(mode) {
+            currentMode = mode;
+            document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active');
+        }
+        
+        function draw() {
+            if (!isPlaying) return;
+            
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            analyser.getByteFrequencyData(dataArray);
+            
+            ctx.fillStyle = 'rgba(13, 13, 13, 0.2)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            switch(currentMode) {
+                case 'bars': drawBars(dataArray); break;
+                case 'wave': drawWave(dataArray); break;
+                case 'circle': drawCircle(dataArray); break;
+                case 'particles': drawParticles(dataArray); break;
+            }
+            
+            animationId = requestAnimationFrame(draw);
+        }
+        
+        function drawBars(dataArray) {
+            const barWidth = (canvas.width / dataArray.length) * 2.5;
+            let x = 0;
+            
+            for (let i = 0; i < dataArray.length; i++) {
+                const barHeight = (dataArray[i] / 255) * canvas.height;
+                const gradient = ctx.createLinearGradient(0, canvas.height, 0, canvas.height - barHeight);
+                gradient.addColorStop(0, colors[i % colors.length]);
+                gradient.addColorStop(1, colors[(i + 3) % colors.length]);
+                
+                ctx.fillStyle = gradient;
+                ctx.fillRect(x, canvas.height - barHeight, barWidth - 2, barHeight);
+                x += barWidth;
+            }
+        }
+        
+        function drawWave(dataArray) {
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#667eea';
+            ctx.beginPath();
+            
+            const sliceWidth = canvas.width / dataArray.length;
+            let x = 0;
+            
+            for (let i = 0; i < dataArray.length; i++) {
+                const v = dataArray[i] / 255;
+                const y = (v * canvas.height / 2) + (canvas.height / 4);
+                
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+                
+                x += sliceWidth;
+            }
+            
+            ctx.stroke();
+        }
+        
+        function drawCircle(dataArray) {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const radius = 80;
+            
+            for (let i = 0; i < dataArray.length; i++) {
+                const angle = (i / dataArray.length) * Math.PI * 2;
+                const barHeight = (dataArray[i] / 255) * 150;
+                
+                const x1 = centerX + Math.cos(angle) * radius;
+                const y1 = centerY + Math.sin(angle) * radius;
+                const x2 = centerX + Math.cos(angle) * (radius + barHeight);
+                const y2 = centerY + Math.sin(angle) * (radius + barHeight);
+                
+                ctx.strokeStyle = colors[i % colors.length];
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+        }
+        
+        let particles = [];
+        
+        function drawParticles(dataArray) {
+            const avg = dataArray.reduce((a, b) => a + b) / dataArray.length;
+            
+            if (particles.length < avg / 2) {
+                particles.push({
+                    x: canvas.width / 2,
+                    y: canvas.height / 2,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    size: Math.random() * 5 + 2,
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+            
+            particles.forEach((p, i) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                
+                if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
+                if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+                
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            
+            if (avg < 50) particles = [];
+        }
+    </script>
+</body>
+</html>
